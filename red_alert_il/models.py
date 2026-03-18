@@ -7,17 +7,16 @@ Pydantic v2 models representing alerts and related data.
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
-
 
 # ---------------------------------------------------------------------------
 # Alert type enum
 # ---------------------------------------------------------------------------
 
-class AlertType(str, Enum):
+class AlertType(StrEnum):
     missiles                      = "missiles"
     missiles_drill                = "missilesDrill"
     radiological_event            = "radiologicalEvent"

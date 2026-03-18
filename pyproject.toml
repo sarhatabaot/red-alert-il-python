@@ -44,12 +44,8 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/yourusername/red-alert-il"
-Issues   = "https://github.com/yourusername/red-alert-il/issues"
-
-# ---------------------------------------------------------------------------
-# uv
-# ---------------------------------------------------------------------------
+Homepage = "https://github.com/sarhatabaot/red-alert-il-python"
+Issues   = "https://github.com/sarhatabaot/red-alert-il-python/issues"
 
 [tool.uv]
 dev-dependencies = [
@@ -59,10 +55,6 @@ dev-dependencies = [
     "ruff>=0.4",
     "mypy>=1.10",
 ]
-
-# ---------------------------------------------------------------------------
-# Ruff (linter + formatter)
-# ---------------------------------------------------------------------------
 
 [tool.ruff]
 target-version = "py311"
@@ -75,18 +67,10 @@ ignore = ["E501"]
 [tool.ruff.lint.isort]
 known-first-party = ["red_alert_il"]
 
-# ---------------------------------------------------------------------------
-# Mypy
-# ---------------------------------------------------------------------------
-
 [tool.mypy]
 python_version = "3.11"
 strict = true
 ignore_missing_imports = true
-
-# ---------------------------------------------------------------------------
-# Pytest
-# ---------------------------------------------------------------------------
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

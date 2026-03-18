@@ -21,6 +21,53 @@ uv add red-alert-il
 uv add red-alert-il[rest]
 ```
 
+### Install From GitHub
+
+If you want to consume the package directly from GitHub without publishing to PyPI:
+
+```bash
+pip install "git+https://github.com/<owner>/red-alert-il-python.git"
+pip install "git+https://github.com/<owner>/red-alert-il-python.git#egg=red-alert-il[rest]"
+```
+
+With `uv`:
+
+```bash
+uv add "git+https://github.com/<owner>/red-alert-il-python.git"
+uv add "git+https://github.com/<owner>/red-alert-il-python.git#egg=red-alert-il[rest]"
+```
+
+You can also pin it in your own `pyproject.toml` so `uv sync` installs it automatically:
+
+```toml
+[project]
+dependencies = [
+    "red-alert-il @ git+https://github.com/<owner>/red-alert-il-python.git",
+]
+```
+
+With extras:
+
+```toml
+[project]
+dependencies = [
+    "red-alert-il[rest] @ git+https://github.com/<owner>/red-alert-il-python.git",
+]
+```
+
+To pin to a branch, tag, or commit:
+
+```toml
+[project]
+dependencies = [
+    "red-alert-il @ git+https://github.com/<owner>/red-alert-il-python.git@main",
+    "red-alert-il @ git+https://github.com/<owner>/red-alert-il-python.git@v0.1.0",
+    "red-alert-il @ git+https://github.com/<owner>/red-alert-il-python.git@<commit-sha>",
+]
+```
+
+For reproducible installs, prefer a tag or commit over a moving branch.
+
 ---
 
 ## Quick Start

@@ -15,7 +15,6 @@ from __future__ import annotations
 import math
 from typing import Any
 
-
 # ---------------------------------------------------------------------------
 # Known region centroids (lat, lon) — used as fallback when a city's
 # exact coordinates are unknown.  Covers all oref alert regions.

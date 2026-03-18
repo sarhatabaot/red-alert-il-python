@@ -22,16 +22,18 @@ GET  /health                     → {"status": "ok"}
 WS   /alerts/stream              → live push of AlertEvent objects
 """
 
+# mypy: disable-error-code=untyped-decorator
+
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-from contextlib import asynccontextmanager
-from datetime import datetime
-from typing import Any
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 
-log = logging.getLogger(__name__)
+from ..client import OrefClient
+from ..models import Alert, AlertEvent
 
 try:
     from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
@@ -42,15 +44,19 @@ except ImportError as exc:
         "Install it with:  pip install red-alert-il[rest]"
     ) from exc
 
-from ..client import OrefClient
-from ..models import AlertEvent
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Shared state
 # ---------------------------------------------------------------------------
 
 _client: OrefClient | None = None
-_subscribers: list[asyncio.Queue] = []
+_polling_task: asyncio.Task[None] | None = None
+_subscribers: list[asyncio.Queue[dict[str, object]]] = []
+CITY_QUERY = Query(default_factory=list)
+OPTIONAL_STR_QUERY = Query(default=None)
+OPTIONAL_FLOAT_QUERY = Query(default=None)
+RADIUS_QUERY = Query(default=30.0)
 
 
 # ---------------------------------------------------------------------------
@@ -58,8 +64,8 @@ _subscribers: list[asyncio.Queue] = []
 # ---------------------------------------------------------------------------
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):  # type: ignore[type-arg]
-    global _client
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    global _client, _polling_task
     _client = OrefClient()
     await _client.__aenter__()
 
@@ -76,11 +82,17 @@ async def lifespan(app: FastAPI):  # type: ignore[type-arg]
         await _broadcast({"event": "alert_update", **_serialise_event(event)})
 
     # Start polling in the background
-    asyncio.create_task(_client.start_polling())
+    _polling_task = asyncio.create_task(_client.start_polling())
 
     yield
 
+    if _polling_task is not None:
+        _polling_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await _polling_task
+        _polling_task = None
     await _client.__aexit__(None, None, None)
+    _client = None
 
 
 app = FastAPI(
@@ -102,11 +114,11 @@ async def health() -> dict[str, str]:
 
 @app.get("/alerts")
 async def get_alerts(
-    city: list[str] = Query(default=[]),
-    region: str | None = Query(default=None),
-    lat: float | None = Query(default=None),
-    lon: float | None = Query(default=None),
-    radius_km: float = Query(default=30.0),
+    city: list[str] = CITY_QUERY,
+    region: str | None = OPTIONAL_STR_QUERY,
+    lat: float | None = OPTIONAL_FLOAT_QUERY,
+    lon: float | None = OPTIONAL_FLOAT_QUERY,
+    radius_km: float = RADIUS_QUERY,
 ) -> JSONResponse:
     assert _client is not None
     alerts = await _client.get_alerts(
@@ -122,7 +134,7 @@ async def get_alerts(
 @app.websocket("/alerts/stream")
 async def alerts_stream(ws: WebSocket) -> None:
     await ws.accept()
-    queue: asyncio.Queue = asyncio.Queue()
+    queue: asyncio.Queue[dict[str, object]] = asyncio.Queue()
     _subscribers.append(queue)
     try:
         while True:
@@ -138,7 +150,7 @@ async def alerts_stream(ws: WebSocket) -> None:
 # Serialisation helpers
 # ---------------------------------------------------------------------------
 
-def _serialise_alert(alert: Any) -> dict:
+def _serialise_alert(alert: Alert) -> dict[str, object]:
     return {
         "id": alert.id,
         "type": alert.type.value,
@@ -160,7 +172,7 @@ def _serialise_alert(alert: Any) -> dict:
     }
 
 
-def _serialise_event(event: AlertEvent) -> dict:
+def _serialise_event(event: AlertEvent) -> dict[str, object]:
     return {
         "alert": _serialise_alert(event.alert),
         "started_at": event.started_at.isoformat(),
@@ -170,32 +182,6 @@ def _serialise_event(event: AlertEvent) -> dict:
     }
 
 
-async def _broadcast(payload: dict) -> None:
+async def _broadcast(payload: dict[str, object]) -> None:
     for q in list(_subscribers):
         await q.put(payload)
-
-
-# ---------------------------------------------------------------------------
-# __main__ entry point
-# ---------------------------------------------------------------------------
-
-if __name__ == "__main__":
-    import argparse
-
-    try:
-        import uvicorn
-    except ImportError:
-        raise ImportError("uvicorn is required. Install with: pip install red-alert-il[rest]")
-
-    parser = argparse.ArgumentParser(description="red-alert-il REST server")
-    parser.add_argument("--host", default="0.0.0.0")
-    parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--reload", action="store_true")
-    args = parser.parse_args()
-
-    uvicorn.run(
-        "red_alert_il.rest.app:app",
-        host=args.host,
-        port=args.port,
-        reload=args.reload,
-    )

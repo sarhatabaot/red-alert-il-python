@@ -12,9 +12,12 @@ Emits three event types to registered async handlers:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-from datetime import datetime, timezone
-from typing import Any, Callable, Coroutine
+from collections.abc import Callable, Coroutine
+from contextlib import suppress
+from datetime import UTC, datetime
+from typing import Any, Literal, cast
 
 import httpx
 
@@ -39,7 +42,8 @@ HEADERS = {
     "Accept": "application/json",
 }
 
-EventHandler = Callable[[AlertEvent], Coroutine[Any, Any, None]]
+AlertHandler = Callable[[AlertEvent], Coroutine[Any, Any, None]]
+ErrorHandler = Callable[[Exception], Coroutine[Any, Any, None]]
 
 
 class Poller:
@@ -67,24 +71,32 @@ class Poller:
         self._active: dict[str, tuple[Alert, datetime]] = {}
 
         # event name → list of handlers
-        self._handlers: dict[str, list[EventHandler]] = {
+        self._handlers: dict[str, list[AlertHandler]] = {
             "alert_start":  [],
             "alert_end":    [],
             "alert_update": [],
-            "error":        [],
         }
+        self._error_handlers: list[ErrorHandler] = []
 
-        self._task: asyncio.Task | None = None
+        self._task: asyncio.Task[None] | None = None
         self._running = False
 
     # ------------------------------------------------------------------
     # Handler registration
     # ------------------------------------------------------------------
 
-    def on(self, event: str, handler: EventHandler) -> None:
+    def on(
+        self,
+        event: Literal["alert_start", "alert_end", "alert_update", "error"],
+        handler: AlertHandler | ErrorHandler,
+    ) -> None:
+        if event == "error":
+            self._error_handlers.append(cast(ErrorHandler, handler))
+            return
         if event not in self._handlers:
-            raise ValueError(f"Unknown event '{event}'. Valid: {list(self._handlers)}")
-        self._handlers[event].append(handler)
+            valid_events = [*self._handlers, "error"]
+            raise ValueError(f"Unknown event '{event}'. Valid: {valid_events}")
+        self._handlers[event].append(cast(AlertHandler, handler))
 
     # ------------------------------------------------------------------
     # Start / stop
@@ -100,10 +112,9 @@ class Poller:
         self._running = False
         if self._task:
             self._task.cancel()
-            try:
+            with suppress(asyncio.CancelledError):
                 await self._task
-            except asyncio.CancelledError:
-                pass
+            self._task = None
 
     # ------------------------------------------------------------------
     # Main loop
@@ -150,7 +161,7 @@ class Poller:
             text = resp.content.decode("utf-8-sig").strip()
             if not text:
                 return []
-            data = resp.json()
+            data = json.loads(text)
         except Exception as exc:
             raise ParseError("Failed to parse oref.org.il response", resp.content) from exc
 
@@ -161,7 +172,7 @@ class Poller:
     # ------------------------------------------------------------------
 
     async def _process(self, raw_alerts: list[dict[str, Any]]) -> None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         current_ids: set[str] = set()
 
         for raw in raw_alerts:
@@ -173,7 +184,10 @@ class Poller:
             if alert.id not in self._active:
                 # Brand-new alert
                 self._active[alert.id] = (alert, now)
-                await self._emit("alert_start", AlertEvent(alert=alert, started_at=now))
+                await self._emit(
+                    "alert_start",
+                    AlertEvent(alert=alert, started_at=now, previous_cities_he=None),
+                )
 
             else:
                 prev_alert, started_at = self._active[alert.id]
@@ -197,7 +211,12 @@ class Poller:
             prev_alert, started_at = self._active.pop(gone_id)
             await self._emit(
                 "alert_end",
-                AlertEvent(alert=prev_alert, started_at=started_at, ended_at=now),
+                AlertEvent(
+                    alert=prev_alert,
+                    started_at=started_at,
+                    ended_at=now,
+                    previous_cities_he=None,
+                ),
             )
 
     # ------------------------------------------------------------------
@@ -237,10 +256,8 @@ class Poller:
             if name_he in self._coord_overrides:
                 lat, lon = self._coord_overrides[name_he]
             elif record.get("lat") and record.get("lon"):
-                try:
+                with suppress(TypeError, ValueError):
                     lat, lon = float(record["lat"]), float(record["lon"])
-                except (TypeError, ValueError):
-                    pass
 
             cities.append(City(
                 name_he=name_he,
@@ -257,7 +274,11 @@ class Poller:
     # Event emission
     # ------------------------------------------------------------------
 
-    async def _emit(self, event: str, payload: AlertEvent) -> None:
+    async def _emit(
+        self,
+        event: Literal["alert_start", "alert_end", "alert_update"],
+        payload: AlertEvent,
+    ) -> None:
         for handler in self._handlers[event]:
             try:
                 await handler(payload)
@@ -266,13 +287,9 @@ class Poller:
 
     async def _emit_error(self, exc: Exception) -> None:
         log.error("Poller error: %s", exc)
-        # Re-use AlertEvent shape isn't appropriate for errors, so we call
-        # error handlers directly with the raw exception.
-        for handler in self._handlers["error"]:
-            try:
-                await handler(exc)  # type: ignore[arg-type]
-            except Exception:
-                pass
+        for handler in self._error_handlers:
+            with suppress(Exception):
+                await handler(exc)
 
     # ------------------------------------------------------------------
     # One-shot fetch (used by OrefClient.get_alert)
@@ -289,7 +306,7 @@ class Poller:
         """Fetch current alerts once without starting the polling loop."""
         await self._city_store.ensure_loaded(self._http)
         raw_alerts = await self._fetch()
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         alerts: list[Alert] = []
         for raw in raw_alerts:

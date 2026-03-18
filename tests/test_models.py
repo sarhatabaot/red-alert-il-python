@@ -1,13 +1,15 @@
 """Tests for models and geo utilities."""
-import pytest
-from datetime import datetime, timezone
 
+from datetime import UTC, datetime
+
+import pytest
+
+from red_alert_il.geo import cities_within_radius, haversine_km
 from red_alert_il.models import Alert, AlertEvent, AlertType, City
-from red_alert_il.geo import haversine_km, cities_within_radius
 
 
 def _now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # ---------------------------------------------------------------------------

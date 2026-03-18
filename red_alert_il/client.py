@@ -32,15 +32,18 @@ Quick start::
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, Coroutine
+from collections.abc import Callable
+from typing import Any, Literal, TypeVar
 
 import httpx
 
 from .cities import CityStore
-from .models import Alert, AlertEvent
-from .poller import EventHandler, Poller
+from .models import Alert
+from .poller import AlertHandler, ErrorHandler, Poller
 
 __all__ = ["OrefClient"]
+
+HandlerT = TypeVar("HandlerT", AlertHandler, ErrorHandler)
 
 
 class OrefClient:
@@ -92,7 +95,7 @@ class OrefClient:
     # Context manager
     # ------------------------------------------------------------------
 
-    async def __aenter__(self) -> "OrefClient":
+    async def __aenter__(self) -> OrefClient:
         self._http = httpx.AsyncClient()
         self._poller = Poller(
             client=self._http,
@@ -154,7 +157,10 @@ class OrefClient:
     # Event-driven polling
     # ------------------------------------------------------------------
 
-    def on(self, event: str) -> Callable[[EventHandler], EventHandler]:
+    def on(
+        self,
+        event: Literal["alert_start", "alert_end", "alert_update", "error"],
+    ) -> Callable[[HandlerT], HandlerT]:
         """
         Decorator to register an async handler for a polling event.
 
@@ -172,8 +178,11 @@ class OrefClient:
         """
         self._ensure_ready()
 
-        def decorator(func: EventHandler) -> EventHandler:
-            self._poller.on(event, func)  # type: ignore[union-attr]
+        def decorator(func: HandlerT) -> HandlerT:
+            if event == "error":
+                self._poller.on("error", func)  # type: ignore[union-attr]
+            else:
+                self._poller.on(event, func)  # type: ignore[union-attr]
             return func
 
         return decorator
